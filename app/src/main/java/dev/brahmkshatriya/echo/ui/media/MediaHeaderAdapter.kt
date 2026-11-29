@@ -1,7 +1,13 @@
 package dev.brahmkshatriya.echo.ui.media
 
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.icu.text.CompactDecimalFormat
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.method.LinkMovementMethod
@@ -9,12 +15,15 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
+import com.bumptech.glide.Glide
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.brahmkshatriya.echo.R
 import dev.brahmkshatriya.echo.common.models.Album
@@ -27,6 +36,7 @@ import dev.brahmkshatriya.echo.common.models.Album.Type.Show
 import dev.brahmkshatriya.echo.common.models.Album.Type.Single
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
+import dev.brahmkshatriya.echo.common.models.ImageHolder
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Radio
 import dev.brahmkshatriya.echo.common.models.Track
@@ -45,6 +55,9 @@ import dev.brahmkshatriya.echo.utils.ui.UiUtils.dpToPx
 import dev.brahmkshatriya.echo.utils.ui.UiUtils.toTimeString
 import dev.brahmkshatriya.echo.utils.ui.scrolling.ScrollAnimRecyclerAdapter
 import dev.brahmkshatriya.echo.utils.ui.scrolling.ScrollAnimViewHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MediaHeaderAdapter(
     private val listener: Listener,
@@ -62,6 +75,7 @@ class MediaHeaderAdapter(
         fun onPlayClicked(view: View)
         fun onRadioClicked(view: View)
         fun onShareClicked(view: View)
+        fun onDownloadCoverClicked(view: View)
         fun onHideClicked(view: View, hidden: Boolean)
     }
 
@@ -116,7 +130,7 @@ class MediaHeaderAdapter(
         val buttons = binding.run {
             listOf(
                 followButton, playButton, savedButton, likeButton, hideButton,
-                radioButton, shareButton
+                radioButton, shareButton, downloadCoverButton
             )
         }
 
@@ -145,6 +159,10 @@ class MediaHeaderAdapter(
             }
             binding.shareButton.setOnClickListener {
                 listener.onShareClicked(it)
+                it.isEnabled = false
+            }
+            binding.downloadCoverButton.setOnClickListener {
+                listener.onDownloadCoverClicked(it)
                 it.isEnabled = false
             }
         }
@@ -211,6 +229,7 @@ class MediaHeaderAdapter(
             playButton.isVisible = state.item is Track && !fromPlayer && state.item.isPlayable == Track.Playable.Yes
             radioButton.isVisible = state.showRadio
             shareButton.isVisible = state.showShare
+            downloadCoverButton.isVisible = state.item.cover != null
             configureButtons()
 
             explicit.isVisible = state.item.isExplicit
@@ -409,6 +428,34 @@ class MediaHeaderAdapter(
             resources.getQuantityString(numberStringId, count, count)
         }.getOrNull() ?: getString(nStringId, count)
 
+        // ADJUST: if Echo already has a helper that turns an ImageHolder into a Glide
+        // model, use it here instead. Subclass names below are from memory of upstream.
+        private fun ImageHolder?.toGlideModel(): Any? = when (this) {
+            is ImageHolder.UrlRequestImageHolder -> request.url
+            is ImageHolder.ResourceUriImageHolder -> Uri.parse(uri)
+            else -> null
+        }
+
+        private fun saveCoverToGallery(context: Context, bitmap: Bitmap, title: String): Boolean {
+            val name = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "cover" }
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/Echo"
+                    )
+                }
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+            ) ?: return false
+            return context.contentResolver.openOutputStream(uri)?.use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            } ?: false
+        }
+
         fun Fragment.getMediaHeaderListener(viewModel: MediaDetailsViewModel) = object : Listener {
             override fun onRetry(view: View) {
                 viewModel.refresh()
@@ -453,6 +500,36 @@ class MediaHeaderAdapter(
 
             override fun onShareClicked(view: View) {
                 viewModel.onShare()
+            }
+
+            override fun onDownloadCoverClicked(view: View) {
+                val (_, item, _) = viewModel.getItem() ?: run {
+                    view.isEnabled = true
+                    return
+                }
+                val model = item.cover.toGlideModel()
+                val appContext = requireContext().applicationContext
+                if (model == null) {
+                    Toast.makeText(appContext, R.string.cover_failed, Toast.LENGTH_SHORT).show()
+                    view.isEnabled = true
+                    return
+                }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val ok = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val bitmap = Glide.with(appContext).asBitmap()
+                                .load(model)
+                                .submit().get()
+                            saveCoverToGallery(appContext, bitmap, item.title)
+                        }
+                    }.getOrDefault(false)
+                    Toast.makeText(
+                        appContext,
+                        if (ok) R.string.cover_saved else R.string.cover_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    view.isEnabled = true
+                }
             }
 
             override fun onDescriptionClicked(
