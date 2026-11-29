@@ -36,6 +36,7 @@ android {
         create("nightly") {
             initWith(getByName("release"))
             applicationIdSuffix = ".nightly"
+            signingConfig = signingConfigs.getByName("debug")
             resValue("string", "app_name", "Echo Nightly")
         }
         create("stable") {
