@@ -75,6 +75,13 @@
                 app:icon="@drawable/ic_sensors" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/shareButton"
+                style="@style/IconButtonOutlined"
+                android:contentDescription="@string/share"
+                android:visibility="gone"
+                app:icon="@drawable/ic_share" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/downloadCoverButton"
                 style="@style/IconButtonOutlined"
                 android:contentDescription="@string/download_cover"
