@@ -75,11 +75,11 @@
                 app:icon="@drawable/ic_sensors" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/shareButton"
+                android:id="@+id/downloadCoverButton"
                 style="@style/IconButtonOutlined"
-                android:contentDescription="@string/share"
+                android:contentDescription="@string/download_cover"
                 android:visibility="gone"
-                app:icon="@drawable/ic_share" />
+                app:icon="@drawable/ic_download_cover" />
 
         </LinearLayout>
     </HorizontalScrollView>
