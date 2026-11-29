@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.icu.text.CompactDecimalFormat
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -19,11 +18,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.updatePaddingRelative
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
-import com.bumptech.glide.Glide
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.brahmkshatriya.echo.R
 import dev.brahmkshatriya.echo.common.models.Album
@@ -36,7 +35,6 @@ import dev.brahmkshatriya.echo.common.models.Album.Type.Show
 import dev.brahmkshatriya.echo.common.models.Album.Type.Single
 import dev.brahmkshatriya.echo.common.models.Artist
 import dev.brahmkshatriya.echo.common.models.EchoMediaItem
-import dev.brahmkshatriya.echo.common.models.ImageHolder
 import dev.brahmkshatriya.echo.common.models.Playlist
 import dev.brahmkshatriya.echo.common.models.Radio
 import dev.brahmkshatriya.echo.common.models.Track
@@ -50,6 +48,7 @@ import dev.brahmkshatriya.echo.ui.common.FragmentUtils.openFragment
 import dev.brahmkshatriya.echo.ui.common.GridAdapter
 import dev.brahmkshatriya.echo.ui.media.MediaFragment.Companion.getBundle
 import dev.brahmkshatriya.echo.ui.player.PlayerViewModel
+import dev.brahmkshatriya.echo.utils.image.ImageUtils.loadDrawable
 import dev.brahmkshatriya.echo.utils.ui.SimpleItemSpan
 import dev.brahmkshatriya.echo.utils.ui.UiUtils.dpToPx
 import dev.brahmkshatriya.echo.utils.ui.UiUtils.toTimeString
@@ -428,14 +427,6 @@ class MediaHeaderAdapter(
             resources.getQuantityString(numberStringId, count, count)
         }.getOrNull() ?: getString(nStringId, count)
 
-        // ADJUST: if Echo already has a helper that turns an ImageHolder into a Glide
-        // model, use it here instead. Subclass names below are from memory of upstream.
-        private fun ImageHolder?.toGlideModel(): Any? = when (this) {
-            is ImageHolder.UrlRequestImageHolder -> request.url
-            is ImageHolder.ResourceUriImageHolder -> Uri.parse(uri)
-            else -> null
-        }
-
         private fun saveCoverToGallery(context: Context, bitmap: Bitmap, title: String): Boolean {
             val name = title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "cover" }
             val values = ContentValues().apply {
@@ -507,20 +498,13 @@ class MediaHeaderAdapter(
                     view.isEnabled = true
                     return
                 }
-                val model = item.cover.toGlideModel()
                 val appContext = requireContext().applicationContext
-                if (model == null) {
-                    Toast.makeText(appContext, R.string.cover_failed, Toast.LENGTH_SHORT).show()
-                    view.isEnabled = true
-                    return
-                }
                 viewLifecycleOwner.lifecycleScope.launch {
                     val ok = runCatching {
+                        val drawable = item.cover.loadDrawable(appContext)
+                            ?: return@runCatching false
                         withContext(Dispatchers.IO) {
-                            val bitmap = Glide.with(appContext).asBitmap()
-                                .load(model)
-                                .submit().get()
-                            saveCoverToGallery(appContext, bitmap, item.title)
+                            saveCoverToGallery(appContext, drawable.toBitmap(), item.title)
                         }
                     }.getOrDefault(false)
                     Toast.makeText(
